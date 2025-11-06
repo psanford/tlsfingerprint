@@ -6,21 +6,16 @@ import (
 	"net"
 )
 
-type Fingerprint struct {
-	JA3             JA3
-	ClientHelloData []byte
-}
-
-func FingerprintConn(conn net.Conn) (Fingerprint, net.Conn, error) {
+func FingerprintConn(conn net.Conn) (*Fingerprint, net.Conn, error) {
 	br := bufio.NewReader(conn)
 
 	hdr, err := br.Peek(5)
 	if err != nil {
-		return Fingerprint{}, nil, err
+		return nil, nil, err
 	}
 
 	if hdr[0] != 0x16 {
-		return Fingerprint{}, nil, io.EOF
+		return nil, nil, io.EOF
 	}
 
 	recordLen := int(hdr[3])<<8 | int(hdr[4])
@@ -28,25 +23,22 @@ func FingerprintConn(conn net.Conn) (Fingerprint, net.Conn, error) {
 
 	clientHelloData, err := br.Peek(totalLen)
 	if err != nil {
-		return Fingerprint{}, nil, err
+		return nil, nil, err
 	}
 
-	fp, err := ParseClientHello(clientHelloData)
+	fp, err := Parse(clientHelloData)
 	if err != nil {
-		return Fingerprint{}, nil, err
+		return nil, nil, err
 	}
+
+	fp.ClientHelloData = append([]byte(nil), clientHelloData...)
 
 	wrappedConn := &replayConn{
 		Conn:   conn,
 		reader: br,
 	}
 
-	result := Fingerprint{
-		JA3:             fp,
-		ClientHelloData: append([]byte(nil), clientHelloData...),
-	}
-
-	return result, wrappedConn, nil
+	return fp, wrappedConn, nil
 }
 
 type replayConn struct {

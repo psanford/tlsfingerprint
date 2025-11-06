@@ -11,20 +11,20 @@ import (
 func TestParseGoClientHello(t *testing.T) {
 	testData := goTestData
 
-	fp, err := ParseClientHello(testData.RawClientHello)
+	fp, err := Parse(testData.RawClientHello)
 	if err != nil {
 		t.Fatalf("Failed to parse ClientHello: %v", err)
 	}
 
-	if fp.Hash != testData.JA3Hash {
-		t.Errorf("JA3 hash mismatch:\n  got:  %s\n  want: %s", fp.Hash, testData.JA3Hash)
+	if fp.JA3Hash() != testData.JA3Hash {
+		t.Errorf("JA3 hash mismatch:\n  got:  %s\n  want: %s", fp.JA3Hash(), testData.JA3Hash)
 	}
 
-	if fp.String != testData.JA3String {
-		t.Errorf("JA3 string mismatch:\n  got:  %s\n  want: %s", fp.String, testData.JA3String)
+	if fp.JA3String() != testData.JA3String {
+		t.Errorf("JA3 string mismatch:\n  got:  %s\n  want: %s", fp.JA3String(), testData.JA3String)
 	}
 
-	parts := strings.Split(fp.String, ",")
+	parts := strings.Split(fp.JA3String(), ",")
 	if len(parts) != 5 {
 		t.Errorf("JA3 string should have 5 comma-separated parts, got %d", len(parts))
 	}
@@ -49,7 +49,7 @@ EKTcWGekdmdDPsHloRNtsiCa697B2O9IFA==
 -----END EC PRIVATE KEY-----`)
 
 func TestFingerprintIntegration(t *testing.T) {
-	var capturedFingerprint JA3
+	var capturedFingerprint Fingerprint
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -81,7 +81,7 @@ func TestFingerprintIntegration(t *testing.T) {
 			return
 		}
 
-		capturedFingerprint = fp.JA3
+		capturedFingerprint = *fp
 
 		tlsConn := tls.Server(wrappedConn, tlsConfig)
 		err = tlsConn.Handshake()
@@ -136,15 +136,15 @@ func TestFingerprintIntegration(t *testing.T) {
 		t.Fatalf("Server error: %v", err)
 	}
 
-	if capturedFingerprint.Hash == "" {
+	if capturedFingerprint.JA3Hash() == "" {
 		t.Error("Failed to capture fingerprint")
 	}
 
-	if len(capturedFingerprint.Hash) != 32 {
-		t.Errorf("JA3 hash should be 32 hex chars, got %d", len(capturedFingerprint.Hash))
+	if len(capturedFingerprint.JA3Hash()) != 32 {
+		t.Errorf("JA3 hash should be 32 hex chars, got %d", len(capturedFingerprint.JA3String()))
 	}
 
-	parts := strings.Split(capturedFingerprint.String, ",")
+	parts := strings.Split(capturedFingerprint.JA3String(), ",")
 	if len(parts) != 5 {
 		t.Errorf("JA3 string should have 5 comma-separated parts, got %d", len(parts))
 	}

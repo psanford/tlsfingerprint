@@ -3,136 +3,130 @@ package ja3
 import (
 	"crypto/md5"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 )
 
-type JA3 struct {
-	Hash   string
-	String string
-}
-
-type ClientHelloInfo struct {
+type Fingerprint struct {
 	Version         uint16
 	CipherSuites    []uint16
 	Extensions      []uint16
 	SupportedGroups []uint16
 	SupportedPoints []uint8
+
+	RawVersion      uint16
+	ClientHelloData []byte
 }
 
-func ParseClientHello(data []byte) (JA3, error) {
+func Parse(data []byte) (*Fingerprint, error) {
 	if len(data) < 5 {
-		return JA3{}, fmt.Errorf("data too short for TLS record header")
+		return nil, fmt.Errorf("data too short for TLS record header")
 	}
 
 	if data[0] != 0x16 {
-		return JA3{}, fmt.Errorf("not a handshake record")
+		return nil, fmt.Errorf("not a handshake record")
 	}
 
 	recordLen := int(data[3])<<8 | int(data[4])
 	if len(data) < 5+recordLen {
-		return JA3{}, fmt.Errorf("incomplete TLS record")
+		return nil, fmt.Errorf("incomplete TLS record")
 	}
 
 	payload := data[5 : 5+recordLen]
 
 	if len(payload) < 1 || payload[0] != 0x01 {
-		return JA3{}, fmt.Errorf("not a ClientHello message")
+		return nil, fmt.Errorf("not a ClientHello message")
 	}
 
 	if len(payload) < 4 {
-		return JA3{}, fmt.Errorf("ClientHello too short")
+		return nil, fmt.Errorf("ClientHello too short")
 	}
 
 	helloLen := int(payload[1])<<16 | int(payload[2])<<8 | int(payload[3])
 	if len(payload) < 4+helloLen {
-		return JA3{}, fmt.Errorf("incomplete ClientHello")
+		return nil, fmt.Errorf("incomplete ClientHello")
 	}
 
 	hello := payload[4 : 4+helloLen]
 
-	info, err := parseClientHelloBody(hello)
+	fp := &Fingerprint{}
+	err := parseClientHelloBody(hello, fp)
 	if err != nil {
-		return JA3{}, err
+		return nil, err
 	}
 
-	return buildJA3(info), nil
+	return fp, nil
 }
 
-func parseClientHelloBody(data []byte) (ClientHelloInfo, error) {
-	var info ClientHelloInfo
-
+func parseClientHelloBody(data []byte, fp *Fingerprint) error {
 	if len(data) < 2 {
-		return info, fmt.Errorf("ClientHello body too short")
+		return fmt.Errorf("ClientHello body too short")
 	}
 
-	info.Version = uint16(data[0])<<8 | uint16(data[1])
+	fp.RawVersion = uint16(data[0])<<8 | uint16(data[1])
+	fp.Version = fp.RawVersion
 	offset := 2
 
 	if len(data) < offset+32 {
-		return info, fmt.Errorf("ClientHello missing random")
+		return fmt.Errorf("ClientHello missing random")
 	}
 	offset += 32
 
 	if len(data) < offset+1 {
-		return info, fmt.Errorf("ClientHello missing session ID length")
+		return fmt.Errorf("ClientHello missing session ID length")
 	}
 	sessionIDLen := int(data[offset])
 	offset++
 
 	if len(data) < offset+sessionIDLen {
-		return info, fmt.Errorf("ClientHello session ID truncated")
+		return fmt.Errorf("ClientHello session ID truncated")
 	}
 	offset += sessionIDLen
 
 	if len(data) < offset+2 {
-		return info, fmt.Errorf("ClientHello missing cipher suites length")
+		return fmt.Errorf("ClientHello missing cipher suites length")
 	}
 	cipherSuitesLen := int(data[offset])<<8 | int(data[offset+1])
 	offset += 2
 
 	if len(data) < offset+cipherSuitesLen {
-		return info, fmt.Errorf("ClientHello cipher suites truncated")
+		return fmt.Errorf("ClientHello cipher suites truncated")
 	}
 
 	for i := 0; i < cipherSuitesLen; i += 2 {
 		cs := uint16(data[offset+i])<<8 | uint16(data[offset+i+1])
-		info.CipherSuites = append(info.CipherSuites, cs)
+		fp.CipherSuites = append(fp.CipherSuites, cs)
 	}
 	offset += cipherSuitesLen
 
 	if len(data) < offset+1 {
-		return info, fmt.Errorf("ClientHello missing compression methods length")
+		return fmt.Errorf("ClientHello missing compression methods length")
 	}
 	compressionLen := int(data[offset])
 	offset++
 
 	if len(data) < offset+compressionLen {
-		return info, fmt.Errorf("ClientHello compression methods truncated")
+		return fmt.Errorf("ClientHello compression methods truncated")
 	}
 	offset += compressionLen
 
 	if len(data) < offset+2 {
-		return info, nil
+		return nil
 	}
 	extensionsLen := int(data[offset])<<8 | int(data[offset+1])
 	offset += 2
 
 	if len(data) < offset+extensionsLen {
-		return info, fmt.Errorf("ClientHello extensions truncated")
+		return fmt.Errorf("ClientHello extensions truncated")
 	}
 
 	extensionsData := data[offset : offset+extensionsLen]
-	err := parseExtensions(extensionsData, &info)
-	if err != nil {
-		return info, err
-	}
-
-	return info, nil
+	return parseExtensions(extensionsData, fp)
 }
 
-func parseExtensions(data []byte, info *ClientHelloInfo) error {
+func parseExtensions(data []byte, fp *Fingerprint) error {
 	offset := 0
 	for offset < len(data) {
 		if len(data) < offset+4 {
@@ -147,17 +141,17 @@ func parseExtensions(data []byte, info *ClientHelloInfo) error {
 			return fmt.Errorf("extension data truncated")
 		}
 
-		info.Extensions = append(info.Extensions, extType)
+		fp.Extensions = append(fp.Extensions, extType)
 
 		extData := data[offset : offset+extLen]
 
 		switch extType {
 		case 0x000a:
-			parseSupportedGroups(extData, info)
+			parseSupportedGroups(extData, fp)
 		case 0x000b:
-			parseSupportedPoints(extData, info)
+			parseSupportedPoints(extData, fp)
 		case 0x002b:
-			parseSupportedVersions(extData, info)
+			parseSupportedVersions(extData, fp)
 		}
 
 		offset += extLen
@@ -166,7 +160,7 @@ func parseExtensions(data []byte, info *ClientHelloInfo) error {
 	return nil
 }
 
-func parseSupportedVersions(data []byte, info *ClientHelloInfo) {
+func parseSupportedVersions(data []byte, fp *Fingerprint) {
 	if len(data) < 1 {
 		return
 	}
@@ -177,13 +171,13 @@ func parseSupportedVersions(data []byte, info *ClientHelloInfo) {
 
 	for i := 1; i < 1+listLen; i += 2 {
 		version := uint16(data[i])<<8 | uint16(data[i+1])
-		if version > info.Version {
-			info.Version = version
+		if version > fp.Version {
+			fp.Version = version
 		}
 	}
 }
 
-func parseSupportedGroups(data []byte, info *ClientHelloInfo) {
+func parseSupportedGroups(data []byte, fp *Fingerprint) {
 	if len(data) < 2 {
 		return
 	}
@@ -194,11 +188,11 @@ func parseSupportedGroups(data []byte, info *ClientHelloInfo) {
 
 	for i := 2; i < 2+listLen; i += 2 {
 		group := uint16(data[i])<<8 | uint16(data[i+1])
-		info.SupportedGroups = append(info.SupportedGroups, group)
+		fp.SupportedGroups = append(fp.SupportedGroups, group)
 	}
 }
 
-func parseSupportedPoints(data []byte, info *ClientHelloInfo) {
+func parseSupportedPoints(data []byte, fp *Fingerprint) {
 	if len(data) < 1 {
 		return
 	}
@@ -208,17 +202,21 @@ func parseSupportedPoints(data []byte, info *ClientHelloInfo) {
 	}
 
 	for i := 1; i < 1+listLen; i++ {
-		info.SupportedPoints = append(info.SupportedPoints, data[i])
+		fp.SupportedPoints = append(fp.SupportedPoints, data[i])
 	}
 }
 
-func buildJA3(info ClientHelloInfo) JA3 {
+func isGREASE16(value uint16) bool {
+	return (value&0x0f0f) == 0x0a0a && ((value>>8)&0x0f) == (value&0x0f)
+}
+
+func (f *Fingerprint) JA3String() string {
 	var parts []string
 
-	parts = append(parts, strconv.Itoa(int(info.Version)))
+	parts = append(parts, strconv.Itoa(int(f.Version)))
 
 	var ciphers []string
-	for _, cs := range info.CipherSuites {
+	for _, cs := range f.CipherSuites {
 		if !isGREASE16(cs) {
 			ciphers = append(ciphers, strconv.Itoa(int(cs)))
 		}
@@ -226,7 +224,7 @@ func buildJA3(info ClientHelloInfo) JA3 {
 	parts = append(parts, strings.Join(ciphers, "-"))
 
 	var extensions []string
-	for _, ext := range info.Extensions {
+	for _, ext := range f.Extensions {
 		if !isGREASE16(ext) && ext != 0x0015 {
 			extensions = append(extensions, strconv.Itoa(int(ext)))
 		}
@@ -234,7 +232,7 @@ func buildJA3(info ClientHelloInfo) JA3 {
 	parts = append(parts, strings.Join(extensions, "-"))
 
 	var groups []string
-	for _, g := range info.SupportedGroups {
+	for _, g := range f.SupportedGroups {
 		if !isGREASE16(g) {
 			groups = append(groups, strconv.Itoa(int(g)))
 		}
@@ -242,22 +240,232 @@ func buildJA3(info ClientHelloInfo) JA3 {
 	parts = append(parts, strings.Join(groups, "-"))
 
 	var points []string
-	for _, p := range info.SupportedPoints {
+	for _, p := range f.SupportedPoints {
 		points = append(points, strconv.Itoa(int(p)))
 	}
 	parts = append(parts, strings.Join(points, "-"))
 
-	ja3String := strings.Join(parts, ",")
-
-	hash := md5.Sum([]byte(ja3String))
-	ja3Hash := hex.EncodeToString(hash[:])
-
-	return JA3{
-		Hash:   ja3Hash,
-		String: ja3String,
-	}
+	return strings.Join(parts, ",")
 }
 
-func isGREASE16(value uint16) bool {
-	return (value&0x0f0f) == 0x0a0a && ((value>>8)&0x0f) == (value&0x0f)
+func (f *Fingerprint) JA3Hash() string {
+	ja3String := f.JA3String()
+	hash := md5.Sum([]byte(ja3String))
+	return hex.EncodeToString(hash[:])
+}
+
+type fingerprintJSON struct {
+	Version         uint16          `json:"version"`
+	VersionName     string          `json:"version_name"`
+	RawVersion      uint16          `json:"raw_version"`
+	RawVersionName  string          `json:"raw_version_name"`
+	CipherSuites    []cipherJSON    `json:"cipher_suites"`
+	Extensions      []extensionJSON `json:"extensions"`
+	SupportedGroups []groupJSON     `json:"supported_groups"`
+	SupportedPoints []uint8         `json:"supported_points"`
+	JA3             ja3JSON         `json:"ja3"`
+}
+
+type cipherJSON struct {
+	Value    uint16 `json:"value"`
+	Name     string `json:"name"`
+	IsGREASE bool   `json:"is_grease,omitempty"`
+}
+
+type extensionJSON struct {
+	Value    uint16 `json:"value"`
+	Name     string `json:"name"`
+	IsGREASE bool   `json:"is_grease,omitempty"`
+}
+
+type groupJSON struct {
+	Value    uint16 `json:"value"`
+	Name     string `json:"name"`
+	IsGREASE bool   `json:"is_grease,omitempty"`
+}
+
+type ja3JSON struct {
+	String string `json:"string"`
+	Hash   string `json:"hash"`
+}
+
+func (f *Fingerprint) MarshalJSON() ([]byte, error) {
+	result := fingerprintJSON{
+		Version:         f.Version,
+		VersionName:     versionName(f.Version),
+		RawVersion:      f.RawVersion,
+		RawVersionName:  versionName(f.RawVersion),
+		SupportedPoints: f.SupportedPoints,
+		JA3: ja3JSON{
+			String: f.JA3String(),
+			Hash:   f.JA3Hash(),
+		},
+	}
+
+	for _, cs := range f.CipherSuites {
+		result.CipherSuites = append(result.CipherSuites, cipherJSON{
+			Value:    cs,
+			Name:     cipherSuiteName(cs),
+			IsGREASE: isGREASE16(cs),
+		})
+	}
+
+	for _, ext := range f.Extensions {
+		result.Extensions = append(result.Extensions, extensionJSON{
+			Value:    ext,
+			Name:     extensionName(ext),
+			IsGREASE: isGREASE16(ext),
+		})
+	}
+
+	for _, g := range f.SupportedGroups {
+		result.SupportedGroups = append(result.SupportedGroups, groupJSON{
+			Value:    g,
+			Name:     groupName(g),
+			IsGREASE: isGREASE16(g),
+		})
+	}
+
+	return json.Marshal(result)
+}
+
+func versionName(version uint16) string {
+	names := map[uint16]string{
+		0x0300: "SSL 3.0",
+		0x0301: "TLS 1.0",
+		0x0302: "TLS 1.1",
+		0x0303: "TLS 1.2",
+		0x0304: "TLS 1.3",
+	}
+	if name, ok := names[version]; ok {
+		return name
+	}
+	return "unknown"
+}
+
+func cipherSuiteName(cs uint16) string {
+	names := map[uint16]string{
+		0x0000: "TLS_NULL_WITH_NULL_NULL",
+		0x0001: "TLS_RSA_WITH_NULL_MD5",
+		0x0002: "TLS_RSA_WITH_NULL_SHA",
+		0x0004: "TLS_RSA_WITH_RC4_128_MD5",
+		0x0005: "TLS_RSA_WITH_RC4_128_SHA",
+		0x000a: "TLS_RSA_WITH_3DES_EDE_CBC_SHA",
+		0x002f: "TLS_RSA_WITH_AES_128_CBC_SHA",
+		0x0035: "TLS_RSA_WITH_AES_256_CBC_SHA",
+		0x003c: "TLS_RSA_WITH_AES_128_CBC_SHA256",
+		0x003d: "TLS_RSA_WITH_AES_256_CBC_SHA256",
+		0x009c: "TLS_RSA_WITH_AES_128_GCM_SHA256",
+		0x009d: "TLS_RSA_WITH_AES_256_GCM_SHA384",
+		0xc007: "TLS_ECDHE_ECDSA_WITH_RC4_128_SHA",
+		0xc009: "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+		0xc00a: "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+		0xc011: "TLS_ECDHE_RSA_WITH_RC4_128_SHA",
+		0xc013: "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+		0xc014: "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+		0xc023: "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
+		0xc024: "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384",
+		0xc027: "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
+		0xc028: "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
+		0xc02b: "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+		0xc02c: "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+		0xc02f: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+		0xc030: "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+		0xcca8: "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+		0xcca9: "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+		0x1301: "TLS_AES_128_GCM_SHA256",
+		0x1302: "TLS_AES_256_GCM_SHA384",
+		0x1303: "TLS_CHACHA20_POLY1305_SHA256",
+		0x1304: "TLS_AES_128_CCM_SHA256",
+		0x1305: "TLS_AES_128_CCM_8_SHA256",
+	}
+	if name, ok := names[cs]; ok {
+		return name
+	}
+	return "unknown"
+}
+
+func extensionName(ext uint16) string {
+	names := map[uint16]string{
+		0x0000: "server_name",
+		0x0001: "max_fragment_length",
+		0x0002: "client_certificate_url",
+		0x0003: "trusted_ca_keys",
+		0x0004: "truncated_hmac",
+		0x0005: "status_request",
+		0x0006: "user_mapping",
+		0x0007: "client_authz",
+		0x0008: "server_authz",
+		0x0009: "cert_type",
+		0x000a: "supported_groups",
+		0x000b: "ec_point_formats",
+		0x000c: "srp",
+		0x000d: "signature_algorithms",
+		0x000e: "use_srtp",
+		0x000f: "heartbeat",
+		0x0010: "application_layer_protocol_negotiation",
+		0x0011: "status_request_v2",
+		0x0012: "signed_certificate_timestamp",
+		0x0013: "client_certificate_type",
+		0x0014: "server_certificate_type",
+		0x0015: "padding",
+		0x0016: "encrypt_then_mac",
+		0x0017: "extended_master_secret",
+		0x0018: "token_binding",
+		0x0019: "cached_info",
+		0x001a: "tls_lts",
+		0x001b: "compress_certificate",
+		0x001c: "record_size_limit",
+		0x001d: "pwd_protect",
+		0x001e: "pwd_clear",
+		0x001f: "password_salt",
+		0x0020: "ticket_pinning",
+		0x0021: "tls_cert_with_extern_psk",
+		0x0022: "delegated_credentials",
+		0x0023: "session_ticket",
+		0x002b: "supported_versions",
+		0x002c: "cookie",
+		0x002d: "psk_key_exchange_modes",
+		0x002e: "ticket_early_data_info",
+		0x002f: "certificate_authorities",
+		0x0030: "oid_filters",
+		0x0031: "post_handshake_auth",
+		0x0032: "signature_algorithms_cert",
+		0x0033: "key_share",
+		0x0034: "transparency_info",
+		0x0035: "connection_id_deprecated",
+		0x0036: "connection_id",
+		0x0037: "external_id_hash",
+		0x0038: "external_session_id",
+		0x0039: "quic_transport_parameters",
+		0x003a: "ticket_request",
+		0x003b: "dnssec_chain",
+		0xff01: "renegotiation_info",
+	}
+
+	if name, ok := names[ext]; ok {
+		return name
+	}
+	return "unknown"
+}
+
+func groupName(group uint16) string {
+	names := map[uint16]string{
+		0x0017: "secp256r1",
+		0x0018: "secp384r1",
+		0x0019: "secp521r1",
+		0x001d: "x25519",
+		0x001e: "x448",
+		0x0100: "ffdhe2048",
+		0x0101: "ffdhe3072",
+		0x0102: "ffdhe4096",
+		0x0103: "ffdhe6144",
+		0x0104: "ffdhe8192",
+		0x11ec: "x25519kyber768draft00",
+	}
+
+	if name, ok := names[group]; ok {
+		return name
+	}
+	return "unknown"
 }
