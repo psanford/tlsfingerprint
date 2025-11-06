@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
@@ -14,6 +15,7 @@ import (
 	"log"
 	"math/big"
 	"net"
+	"net/http"
 	"os"
 	"time"
 
@@ -71,9 +73,8 @@ func main() {
 }
 
 func handleConnection(conn net.Conn, tlsConfig *tls.Config) {
-	defer conn.Close()
-
 	fp, wrappedConn, err := ja3.FingerprintConn(conn)
+	defer conn.Close()
 	if err != nil {
 		log.Printf("Fingerprint error from %s: %v", conn.RemoteAddr(), err)
 		return
@@ -99,7 +100,36 @@ func handleConnection(conn net.Conn, tlsConfig *tls.Config) {
 		}
 	}
 
-	wrappedConn.Close()
+	tlsConn := tls.Server(wrappedConn, tlsConfig)
+	err = tlsConn.Handshake()
+	if err != nil {
+		log.Printf("TLS handshake error from %s: %v", conn.RemoteAddr(), err)
+		return
+	}
+	defer tlsConn.Close()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		response := fmt.Sprintf("Your JA3 fingerprint: %s\nJA3 string: %s\n", ja3Hash, ja3String)
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusOK)
+		io.WriteString(w, response)
+	})
+
+	server := &http.Server{
+		Handler: mux,
+	}
+
+	serveDone := make(chan struct{})
+	go func() {
+		server.Serve(&singleConnListener{conn: tlsConn})
+		close(serveDone)
+	}()
+
+	<-serveDone
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	server.Shutdown(ctx)
 }
 
 type singleConnListener struct {
