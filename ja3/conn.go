@@ -31,8 +31,6 @@ func FingerprintConn(conn net.Conn) (*Fingerprint, net.Conn, error) {
 		return nil, nil, err
 	}
 
-	fp.ClientHelloData = append([]byte(nil), clientHelloData...)
-
 	wrappedConn := &replayConn{
 		Conn:   conn,
 		reader: br,

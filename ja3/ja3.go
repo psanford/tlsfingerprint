@@ -15,9 +15,8 @@ type Fingerprint struct {
 	Extensions      []uint16
 	SupportedGroups []uint16
 	SupportedPoints []uint8
-
-	RawVersion      uint16
-	ClientHelloData []byte
+	// RawVersion will never be > TLS 1.2
+	RawVersion uint16
 }
 
 func Parse(data []byte) (*Fingerprint, error) {

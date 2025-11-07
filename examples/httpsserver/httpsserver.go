@@ -16,18 +16,16 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/psanford/tlsfingerprint/ja3"
 )
 
 var (
-	addr       = flag.String("addr", ":8443", "Address to listen on")
-	certFile   = flag.String("cert", "", "TLS certificate file (empty to generate an ephemeral key/cert)")
-	keyFile    = flag.String("key", "", "TLS key file (empty to generate an ephemeral key/cert)")
-	verbose    = flag.Bool("verbose", false, "Show detailed ClientHello debug information")
-	captureDir = flag.String("capture", "", "Directory to save captured ClientHello messages")
+	addr     = flag.String("addr", ":8443", "Address to listen on")
+	certFile = flag.String("cert", "", "TLS certificate file (empty to generate an ephemeral key/cert)")
+	keyFile  = flag.String("key", "", "TLS key file (empty to generate an ephemeral key/cert)")
+	verbose  = flag.Bool("verbose", false, "Show detailed ClientHello debug information")
 )
 
 func main() {
@@ -88,16 +86,6 @@ func handleConnection(conn net.Conn, tlsConfig *tls.Config) {
 	if *verbose {
 		j, _ := json.MarshalIndent(fp, "", "  ")
 		log.Printf("JA3 Info: %s", j)
-	}
-
-	if *captureDir != "" {
-		filename := fmt.Sprintf("%s/%s-%s.bin", *captureDir, conn.RemoteAddr().String(), ja3Hash)
-		err = os.WriteFile(filename, fp.ClientHelloData, 0644)
-		if err != nil {
-			log.Printf("Failed to save ClientHello: %v", err)
-		} else {
-			log.Printf("Saved ClientHello to %s", filename)
-		}
 	}
 
 	tlsConn := tls.Server(wrappedConn, tlsConfig)
