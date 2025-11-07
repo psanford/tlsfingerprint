@@ -1,4 +1,4 @@
-package ja3
+package tlsfingerprint
 
 import (
 	"crypto/tls"

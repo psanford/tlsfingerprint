@@ -18,7 +18,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/psanford/tlsfingerprint/ja3"
+	"github.com/psanford/tlsfingerprint"
 )
 
 var (
@@ -71,7 +71,7 @@ func main() {
 }
 
 func handleConnection(conn net.Conn, tlsConfig *tls.Config) {
-	fp, wrappedConn, err := ja3.FingerprintConn(conn)
+	fp, wrappedConn, err := tlsfingerprint.FingerprintConn(conn)
 	defer conn.Close()
 	if err != nil {
 		log.Printf("Fingerprint error from %s: %v", conn.RemoteAddr(), err)
