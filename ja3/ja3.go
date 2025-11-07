@@ -19,7 +19,7 @@ type Fingerprint struct {
 	RawVersion uint16
 }
 
-func Parse(data []byte) (*Fingerprint, error) {
+func ParseClientHello(data []byte) (*Fingerprint, error) {
 	if len(data) < 5 {
 		return nil, fmt.Errorf("data too short for TLS record header")
 	}

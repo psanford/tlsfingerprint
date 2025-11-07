@@ -26,7 +26,7 @@ func FingerprintConn(conn net.Conn) (*Fingerprint, net.Conn, error) {
 		return nil, nil, err
 	}
 
-	fp, err := Parse(clientHelloData)
+	fp, err := ParseClientHello(clientHelloData)
 	if err != nil {
 		return nil, nil, err
 	}

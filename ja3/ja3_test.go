@@ -11,7 +11,7 @@ import (
 func TestParseGoClientHello(t *testing.T) {
 	testData := goTestData
 
-	fp, err := Parse(testData.RawClientHello)
+	fp, err := ParseClientHello(testData.RawClientHello)
 	if err != nil {
 		t.Fatalf("Failed to parse ClientHello: %v", err)
 	}

@@ -129,7 +129,7 @@ func captureSelfViaAPI() {
 }
 
 func saveAndAnalyze(name string, data []byte) {
-	fp, err := ja3.Parse(data)
+	fp, err := ja3.ParseClientHello(data)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to parse ClientHello: %v\n", err)
 		os.Exit(1)
