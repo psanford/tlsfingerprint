@@ -19,9 +19,11 @@ import (
 var (
 	outFile  = flag.String("out", "", "Output Go source file (default: stdout)")
 	checkAPI = flag.Bool("check", false, "Check against external API (tools.scrapfly.io)")
-	client   = flag.String("client", "go", "Client to capture (go, self)")
+	client   = flag.String("client", "go", "Client to capture (go, self, external)")
 	pkgName  = flag.String("pkg", "tlsfingerprint", "Package name for generated Go code")
 	varName  = flag.String("var", "", "Variable name (default: clientTestData)")
+	port     = flag.String("port", "8443", "Port to listen on for external client mode")
+	addr     = flag.String("addr", "0.0.0.0", "Address to bind to for external client mode")
 )
 
 func main() {
@@ -36,9 +38,11 @@ func main() {
 		captureGoClient()
 	case "self":
 		captureSelfViaAPI()
+	case "external":
+		captureExternal()
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown client: %s\n", *client)
-		fmt.Fprintf(os.Stderr, "Supported clients: go, self\n")
+		fmt.Fprintf(os.Stderr, "Supported clients: go, self, external\n")
 		os.Exit(1)
 	}
 }
@@ -126,6 +130,67 @@ func captureSelfViaAPI() {
 	fmt.Printf("This client's JA3 from external API:\n")
 	fmt.Printf("  String: %s\n", result.JA3)
 	fmt.Printf("  Hash:   %s\n", result.JA3Digest)
+}
+
+func captureExternal() {
+	var capturedClientHello []byte
+
+	cert, err := tls.X509KeyPair(testCert, testKey)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to create test certificate: %v\n", err)
+		os.Exit(1)
+	}
+
+	listenAddr := net.JoinHostPort(*addr, *port)
+	listener, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to listen on %s: %v\n", listenAddr, err)
+		os.Exit(1)
+	}
+
+	fmt.Fprintf(os.Stderr, "Listening on https://%s\n", listenAddr)
+	fmt.Fprintf(os.Stderr, "Waiting for external client to connect...\n")
+
+	capListener := &capturingListener{
+		Listener: listener,
+		onAccept: func(conn net.Conn) net.Conn {
+			return &capturingConn{
+				Conn: conn,
+				onFirstRead: func(data []byte) {
+					capturedClientHello = append([]byte(nil), data...)
+				},
+			}
+		},
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("TLS fingerprint captured successfully\n"))
+	})
+
+	server := &http.Server{
+		Handler: mux,
+		TLSConfig: &tls.Config{
+			Certificates: []tls.Certificate{cert},
+		},
+	}
+
+	done := make(chan struct{})
+	go func() {
+		server.ServeTLS(capListener, "", "")
+	}()
+
+	for len(capturedClientHello) == 0 {
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	close(done)
+
+	fmt.Fprintf(os.Stderr, "ClientHello captured!\n")
+
+	clientName := "external_client"
+	saveAndAnalyze(clientName, capturedClientHello)
 }
 
 func saveAndAnalyze(name string, data []byte) {
