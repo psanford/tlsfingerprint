@@ -25,11 +25,69 @@ func TestParseGoClientHello(t *testing.T) {
 				t.Errorf("JA3 string mismatch:\n  got:  %s\n  want: %s", fp.JA3String(), tc.JA3String)
 			}
 
-			parts := strings.Split(fp.JA3String(), ",")
-			if len(parts) != 5 {
-				t.Errorf("JA3 string should have 5 comma-separated parts, got %d", len(parts))
+			if fp.JA4String() != tc.JA4String {
+				t.Errorf("JA4 string mismatch:\n  got:  %s\n  want: %s", fp.JA4String(), tc.JA4String)
 			}
+
 		})
+	}
+}
+
+func TestJA4Basic(t *testing.T) {
+	fp := &Fingerprint{
+		Version:             0x0304,
+		CipherSuites:        []uint16{0x1301, 0x1302, 0x1303},
+		Extensions:          []uint16{0x0000, 0x000a, 0x000b, 0x000d, 0x0010, 0x002b},
+		SupportedGroups:     []uint16{0x001d, 0x0017},
+		SignatureAlgorithms: []uint16{0x0403, 0x0804},
+		ALPNProtocols:       []string{"h2", "http/1.1"},
+		HasSNI:              true,
+	}
+
+	ja4 := fp.JA4String()
+
+	if !strings.HasPrefix(ja4, "t13d") {
+		t.Errorf("JA4 should start with 't13d', got %s", ja4)
+	}
+
+	if !strings.HasPrefix(ja4, "t13d0306h2_") {
+		t.Errorf("JA4 prefix incorrect, got %s", ja4)
+	}
+
+	parts := strings.Split(ja4, "_")
+	if len(parts) != 3 {
+		t.Errorf("JA4 should have 3 underscore-separated parts, got %d", len(parts))
+	}
+
+	if len(parts[0]) != 10 {
+		t.Errorf("JA4 first part should be 10 chars, got %d", len(parts[0]))
+	}
+
+	if len(parts[1]) != 12 {
+		t.Errorf("JA4 cipher hash should be 12 chars, got %d", len(parts[1]))
+	}
+
+	if len(parts[2]) != 12 {
+		t.Errorf("JA4 extension hash should be 12 chars, got %d", len(parts[2]))
+	}
+}
+
+func TestJA4NoALPN(t *testing.T) {
+	fp := &Fingerprint{
+		Version:      0x0303,
+		CipherSuites: []uint16{0xc02f, 0xc030},
+		Extensions:   []uint16{0x000a, 0x000b},
+		HasSNI:       false,
+	}
+
+	ja4 := fp.JA4String()
+
+	if !strings.Contains(ja4, "00_") {
+		t.Errorf("JA4 without ALPN should contain '00', got %s", ja4)
+	}
+
+	if !strings.HasPrefix(ja4, "t12i") {
+		t.Errorf("JA4 should start with 't12i' (TLS 1.2, no SNI), got %s", ja4)
 	}
 }
 

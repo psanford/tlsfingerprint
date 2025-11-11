@@ -76,7 +76,8 @@ func indexHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.Printf("fingerprint: hash:%s %s", fp.JA3Hash(), fp.JA3String())
+	log.Printf("JA3: %s (%s)", fp.JA3Hash(), fp.JA3String())
+	log.Printf("JA4: %s", fp.JA4String())
 	jsonfp, err := json.MarshalIndent(fp, "", "  ")
 	if err != nil {
 		log.Fatalf("failed to marshal fingerprint to json: %s", err)

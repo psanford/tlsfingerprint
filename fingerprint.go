@@ -2,11 +2,14 @@ package tlsfingerprint
 
 import (
 	"crypto/md5"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Fingerprint represents a TLS client fingerprint extracted from a ClientHello message.
@@ -25,6 +28,12 @@ type Fingerprint struct {
 	SupportedPoints []uint8
 	// RawVersion is the TLS version from the ClientHello header (will never be > TLS 1.2).
 	RawVersion uint16
+	// ALPNProtocols is the list of ALPN protocols advertised by the client.
+	ALPNProtocols []string
+	// SignatureAlgorithms is the list of signature algorithms supported by the client.
+	SignatureAlgorithms []uint16
+	// HasSNI indicates whether the SNI extension is present.
+	HasSNI bool
 }
 
 // ParseClientHello parses a TLS ClientHello message and extracts fingerprint information.
@@ -156,10 +165,16 @@ func parseExtensions(data []byte, fp *Fingerprint) error {
 		extData := data[offset : offset+extLen]
 
 		switch extType {
+		case 0x0000:
+			fp.HasSNI = true
 		case 0x000a:
 			parseSupportedGroups(extData, fp)
 		case 0x000b:
 			parseSupportedPoints(extData, fp)
+		case 0x000d:
+			parseSignatureAlgorithms(extData, fp)
+		case 0x0010:
+			parseALPN(extData, fp)
 		case 0x002b:
 			parseSupportedVersions(extData, fp)
 		}
@@ -181,7 +196,7 @@ func parseSupportedVersions(data []byte, fp *Fingerprint) {
 
 	for i := 1; i < 1+listLen; i += 2 {
 		version := uint16(data[i])<<8 | uint16(data[i+1])
-		if version > fp.Version {
+		if !isGREASE16(version) && version > fp.Version {
 			fp.Version = version
 		}
 	}
@@ -213,6 +228,46 @@ func parseSupportedPoints(data []byte, fp *Fingerprint) {
 
 	for i := 1; i < 1+listLen; i++ {
 		fp.SupportedPoints = append(fp.SupportedPoints, data[i])
+	}
+}
+
+func parseSignatureAlgorithms(data []byte, fp *Fingerprint) {
+	if len(data) < 2 {
+		return
+	}
+	listLen := int(data[0])<<8 | int(data[1])
+	if len(data) < 2+listLen {
+		return
+	}
+
+	for i := 2; i < 2+listLen; i += 2 {
+		sigAlg := uint16(data[i])<<8 | uint16(data[i+1])
+		fp.SignatureAlgorithms = append(fp.SignatureAlgorithms, sigAlg)
+	}
+}
+
+func parseALPN(data []byte, fp *Fingerprint) {
+	if len(data) < 2 {
+		return
+	}
+	listLen := int(data[0])<<8 | int(data[1])
+	if len(data) < 2+listLen {
+		return
+	}
+
+	offset := 2
+	for offset < 2+listLen {
+		if offset >= len(data) {
+			return
+		}
+		protoLen := int(data[offset])
+		offset++
+		if len(data) < offset+protoLen {
+			return
+		}
+		protocol := string(data[offset : offset+protoLen])
+		fp.ALPNProtocols = append(fp.ALPNProtocols, protocol)
+		offset += protoLen
 	}
 }
 
@@ -271,16 +326,154 @@ func (f *Fingerprint) JA3Hash() string {
 	return hex.EncodeToString(hash[:])
 }
 
+// JA4String generates the JA4 fingerprint string for this TLS fingerprint.
+// The JA4 string follows the format:
+// [protocol][version][sni][cipher_count][extension_count][alpn]_[cipher_hash]_[extension_hash]
+// For example: t13d1516h2_8daaf6152771_e5627efa2ab1
+func (f *Fingerprint) JA4String() string {
+	protocol := "t"
+
+	version := ja4Version(f.Version)
+
+	sni := "i"
+	if f.HasSNI {
+		sni = "d"
+	}
+
+	cipherCount := 0
+	for _, cs := range f.CipherSuites {
+		if !isGREASE16(cs) {
+			cipherCount++
+		}
+	}
+	if cipherCount > 99 {
+		cipherCount = 99
+	}
+
+	extensionCount := 0
+	for _, ext := range f.Extensions {
+		if !isGREASE16(ext) {
+			extensionCount++
+		}
+	}
+	if extensionCount > 99 {
+		extensionCount = 99
+	}
+
+	alpn := ja4ALPNChars(f.ALPNProtocols)
+
+	cipherHash := ja4CipherHash(f.CipherSuites)
+	extensionHash := ja4ExtensionHash(f.Extensions, f.SignatureAlgorithms)
+
+	return fmt.Sprintf("%s%s%s%02d%02d%s_%s_%s",
+		protocol, version, sni, cipherCount, extensionCount, alpn,
+		cipherHash, extensionHash)
+}
+
+func ja4Version(version uint16) string {
+	switch version {
+	case 0x0304:
+		return "13"
+	case 0x0303:
+		return "12"
+	case 0x0302:
+		return "11"
+	case 0x0301:
+		return "10"
+	case 0x0300:
+		return "s3"
+	case 0x0002:
+		return "s2"
+	default:
+		return "00"
+	}
+}
+
+func ja4ALPNChars(alpnProtocols []string) string {
+	if len(alpnProtocols) == 0 {
+		return "00"
+	}
+
+	firstALPN := alpnProtocols[0]
+	if len(firstALPN) == 0 {
+		return "00"
+	}
+
+	var alphanumeric []rune
+	for _, r := range firstALPN {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			alphanumeric = append(alphanumeric, r)
+		}
+	}
+
+	if len(alphanumeric) == 0 {
+		return "00"
+	} else if len(alphanumeric) == 1 {
+		return string(alphanumeric[0]) + string(alphanumeric[0])
+	} else {
+		return string(alphanumeric[0]) + string(alphanumeric[len(alphanumeric)-1])
+	}
+}
+
+func ja4CipherHash(cipherSuites []uint16) string {
+	var ciphers []string
+	for _, cs := range cipherSuites {
+		if !isGREASE16(cs) {
+			ciphers = append(ciphers, fmt.Sprintf("%04x", cs))
+		}
+	}
+
+	if len(ciphers) == 0 {
+		return "000000000000"
+	}
+
+	sort.Strings(ciphers)
+	cipherString := strings.Join(ciphers, ",")
+	hash := sha256.Sum256([]byte(cipherString))
+	return hex.EncodeToString(hash[:])[:12]
+}
+
+func ja4ExtensionHash(extensions []uint16, signatureAlgorithms []uint16) string {
+	var exts []string
+	for _, ext := range extensions {
+		if !isGREASE16(ext) && ext != 0x0000 && ext != 0x0010 {
+			exts = append(exts, fmt.Sprintf("%04x", ext))
+		}
+	}
+
+	if len(exts) == 0 && len(signatureAlgorithms) == 0 {
+		return "000000000000"
+	}
+
+	sort.Strings(exts)
+	extensionString := strings.Join(exts, ",")
+
+	if len(signatureAlgorithms) > 0 {
+		var sigAlgs []string
+		for _, sa := range signatureAlgorithms {
+			sigAlgs = append(sigAlgs, fmt.Sprintf("%04x", sa))
+		}
+		extensionString += "_" + strings.Join(sigAlgs, ",")
+	}
+
+	hash := sha256.Sum256([]byte(extensionString))
+	return hex.EncodeToString(hash[:])[:12]
+}
+
 type fingerprintJSON struct {
-	Version         uint16          `json:"version"`
-	VersionName     string          `json:"version_name"`
-	RawVersion      uint16          `json:"raw_version"`
-	RawVersionName  string          `json:"raw_version_name"`
-	CipherSuites    []cipherJSON    `json:"cipher_suites"`
-	Extensions      []extensionJSON `json:"extensions"`
-	SupportedGroups []groupJSON     `json:"supported_groups"`
-	SupportedPoints []uint8         `json:"supported_points"`
-	JA3             ja3JSON         `json:"ja3"`
+	Version             uint16          `json:"version"`
+	VersionName         string          `json:"version_name"`
+	RawVersion          uint16          `json:"raw_version"`
+	RawVersionName      string          `json:"raw_version_name"`
+	CipherSuites        []cipherJSON    `json:"cipher_suites"`
+	Extensions          []extensionJSON `json:"extensions"`
+	SupportedGroups     []groupJSON     `json:"supported_groups"`
+	SupportedPoints     []uint8         `json:"supported_points"`
+	ALPNProtocols       []string        `json:"alpn_protocols,omitempty"`
+	SignatureAlgorithms []sigAlgJSON    `json:"signature_algorithms,omitempty"`
+	HasSNI              bool            `json:"has_sni"`
+	JA3                 ja3JSON         `json:"ja3"`
+	JA4                 string          `json:"ja4"`
 }
 
 type cipherJSON struct {
@@ -306,9 +499,14 @@ type ja3JSON struct {
 	Hash   string `json:"hash"`
 }
 
+type sigAlgJSON struct {
+	Value uint16 `json:"value"`
+	Name  string `json:"name"`
+}
+
 // MarshalJSON implements json.Marshaler for Fingerprint.
 // It produces a JSON representation with human-readable names for cipher suites,
-// extensions, and supported groups, along with JA3 string and hash values.
+// extensions, and supported groups, along with JA3 and JA4 fingerprints.
 func (f *Fingerprint) MarshalJSON() ([]byte, error) {
 	result := fingerprintJSON{
 		Version:         f.Version,
@@ -316,10 +514,13 @@ func (f *Fingerprint) MarshalJSON() ([]byte, error) {
 		RawVersion:      f.RawVersion,
 		RawVersionName:  versionName(f.RawVersion),
 		SupportedPoints: f.SupportedPoints,
+		ALPNProtocols:   f.ALPNProtocols,
+		HasSNI:          f.HasSNI,
 		JA3: ja3JSON{
 			String: f.JA3String(),
 			Hash:   f.JA3Hash(),
 		},
+		JA4: f.JA4String(),
 	}
 
 	for _, cs := range f.CipherSuites {
@@ -343,6 +544,13 @@ func (f *Fingerprint) MarshalJSON() ([]byte, error) {
 			Value:    g,
 			Name:     groupName(g),
 			IsGREASE: isGREASE16(g),
+		})
+	}
+
+	for _, sa := range f.SignatureAlgorithms {
+		result.SignatureAlgorithms = append(result.SignatureAlgorithms, sigAlgJSON{
+			Value: sa,
+			Name:  signatureAlgorithmName(sa),
 		})
 	}
 
@@ -485,6 +693,32 @@ func groupName(group uint16) string {
 	}
 
 	if name, ok := names[group]; ok {
+		return name
+	}
+	return "unknown"
+}
+
+func signatureAlgorithmName(sigAlg uint16) string {
+	names := map[uint16]string{
+		0x0201: "rsa_pkcs1_sha1",
+		0x0203: "ecdsa_sha1",
+		0x0401: "rsa_pkcs1_sha256",
+		0x0403: "ecdsa_secp256r1_sha256",
+		0x0420: "rsa_pss_rsae_sha256",
+		0x0501: "rsa_pkcs1_sha384",
+		0x0503: "ecdsa_secp384r1_sha384",
+		0x0520: "rsa_pss_rsae_sha384",
+		0x0601: "rsa_pkcs1_sha512",
+		0x0603: "ecdsa_secp521r1_sha512",
+		0x0620: "rsa_pss_rsae_sha512",
+		0x0804: "rsa_pss_pss_sha256",
+		0x0805: "rsa_pss_pss_sha384",
+		0x0806: "rsa_pss_pss_sha512",
+		0x0807: "ed25519",
+		0x0808: "ed448",
+	}
+
+	if name, ok := names[sigAlg]; ok {
 		return name
 	}
 	return "unknown"
