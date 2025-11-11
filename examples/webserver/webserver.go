@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"flag"
 	"fmt"
@@ -76,7 +77,11 @@ func indexHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf("fingerprint: hash:%s %s", fp.JA3Hash(), fp.JA3String())
-	fmt.Fprintf(w, "hash:%s\nstring:%s\n", fp.JA3Hash(), fp.JA3String())
+	jsonfp, err := json.MarshalIndent(fp, "", "  ")
+	if err != nil {
+		log.Fatalf("failed to marshal fingerprint to json: %s", err)
+	}
+	fmt.Fprintf(w, "%s\n", jsonfp)
 }
 
 func generateECDSACertificate() (tls.Certificate, error) {
