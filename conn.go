@@ -6,6 +6,10 @@ import (
 	"net"
 )
 
+// FingerprintConn reads and parses the TLS ClientHello from a connection without consuming it.
+// It returns the extracted Fingerprint, a wrapped connection that replays the buffered data,
+// and any error encountered. The returned connection can be used for the TLS handshake as if
+// nothing was read from it.
 func FingerprintConn(conn net.Conn) (*Fingerprint, net.Conn, error) {
 	br := bufio.NewReader(conn)
 

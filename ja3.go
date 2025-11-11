@@ -9,16 +9,27 @@ import (
 	"strings"
 )
 
+// Fingerprint represents a TLS client fingerprint extracted from a ClientHello message.
+// It contains the negotiated TLS version, cipher suites, extensions, and other parameters
+// used to uniquely identify TLS clients.
 type Fingerprint struct {
-	Version         uint16
-	CipherSuites    []uint16
-	Extensions      []uint16
+	// Version is the negotiated TLS version, potentially from the supported_versions extension.
+	Version uint16
+	// CipherSuites is the list of cipher suites advertised by the client.
+	CipherSuites []uint16
+	// Extensions is the list of TLS extensions present in the ClientHello.
+	Extensions []uint16
+	// SupportedGroups is the list of elliptic curves and DH groups supported by the client.
 	SupportedGroups []uint16
+	// SupportedPoints is the list of EC point formats supported by the client.
 	SupportedPoints []uint8
-	// RawVersion will never be > TLS 1.2
+	// RawVersion is the TLS version from the ClientHello header (will never be > TLS 1.2).
 	RawVersion uint16
 }
 
+// ParseClientHello parses a TLS ClientHello message and extracts fingerprint information.
+// The data parameter should contain the complete TLS record including the record header.
+// It returns a Fingerprint containing the client's TLS parameters, or an error if parsing fails.
 func ParseClientHello(data []byte) (*Fingerprint, error) {
 	if len(data) < 5 {
 		return nil, fmt.Errorf("data too short for TLS record header")
@@ -209,6 +220,10 @@ func isGREASE16(value uint16) bool {
 	return (value&0x0f0f) == 0x0a0a && ((value>>8)&0x0f) == (value&0x0f)
 }
 
+// JA3String generates the JA3 fingerprint string for this TLS fingerprint.
+// The JA3 string is a comma-separated list of TLS parameters in the format:
+// SSLVersion,Ciphers,Extensions,EllipticCurves,EllipticCurvePointFormats.
+// GREASE values and padding extensions are filtered out per the JA3 specification.
 func (f *Fingerprint) JA3String() string {
 	var parts []string
 
@@ -247,6 +262,9 @@ func (f *Fingerprint) JA3String() string {
 	return strings.Join(parts, ",")
 }
 
+// JA3Hash computes the MD5 hash of the JA3 fingerprint string.
+// This produces a 32-character hexadecimal string that uniquely identifies
+// the client's TLS configuration in a compact form.
 func (f *Fingerprint) JA3Hash() string {
 	ja3String := f.JA3String()
 	hash := md5.Sum([]byte(ja3String))
@@ -288,6 +306,9 @@ type ja3JSON struct {
 	Hash   string `json:"hash"`
 }
 
+// MarshalJSON implements json.Marshaler for Fingerprint.
+// It produces a JSON representation with human-readable names for cipher suites,
+// extensions, and supported groups, along with JA3 string and hash values.
 func (f *Fingerprint) MarshalJSON() ([]byte, error) {
 	result := fingerprintJSON{
 		Version:         f.Version,

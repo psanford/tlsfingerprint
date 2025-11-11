@@ -6,8 +6,11 @@ import (
 	"github.com/psanford/tlsfingerprint"
 )
 
+// Conn represents a network connection with an associated TLS fingerprint.
+// It extends net.Conn with the ability to retrieve the client's TLS fingerprint.
 type Conn interface {
 	net.Conn
+	// Fingerprint returns the TLS fingerprint extracted from this connection.
 	Fingerprint() *tlsfingerprint.Fingerprint
 }
 
@@ -49,6 +52,9 @@ func (c *fpConn) Fingerprint() *tlsfingerprint.Fingerprint {
 	return c.fingerprint
 }
 
+// NewListener wraps a net.Listener to automatically extract TLS fingerprints
+// from accepted connections. Connections returned by Accept will implement the
+// Conn interface, providing access to the TLS fingerprint via the Fingerprint method.
 func NewListener(l net.Listener) net.Listener {
 	return &listener{
 		innerListener: l,
