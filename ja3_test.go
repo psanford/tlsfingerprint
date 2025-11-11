@@ -9,24 +9,27 @@ import (
 )
 
 func TestParseGoClientHello(t *testing.T) {
-	testData := goTestData
+	for _, tc := range clientCaptures {
+		t.Run(tc.Name, func(t *testing.T) {
 
-	fp, err := ParseClientHello(testData.RawClientHello)
-	if err != nil {
-		t.Fatalf("Failed to parse ClientHello: %v", err)
-	}
+			fp, err := ParseClientHello(tc.RawClientHello)
+			if err != nil {
+				t.Fatalf("Failed to parse ClientHello: %v", err)
+			}
 
-	if fp.JA3Hash() != testData.JA3Hash {
-		t.Errorf("JA3 hash mismatch:\n  got:  %s\n  want: %s", fp.JA3Hash(), testData.JA3Hash)
-	}
+			if fp.JA3Hash() != tc.JA3Hash {
+				t.Errorf("JA3 hash mismatch:\n  got:  %s\n  want: %s", fp.JA3Hash(), tc.JA3Hash)
+			}
 
-	if fp.JA3String() != testData.JA3String {
-		t.Errorf("JA3 string mismatch:\n  got:  %s\n  want: %s", fp.JA3String(), testData.JA3String)
-	}
+			if fp.JA3String() != tc.JA3String {
+				t.Errorf("JA3 string mismatch:\n  got:  %s\n  want: %s", fp.JA3String(), tc.JA3String)
+			}
 
-	parts := strings.Split(fp.JA3String(), ",")
-	if len(parts) != 5 {
-		t.Errorf("JA3 string should have 5 comma-separated parts, got %d", len(parts))
+			parts := strings.Split(fp.JA3String(), ",")
+			if len(parts) != 5 {
+				t.Errorf("JA3 string should have 5 comma-separated parts, got %d", len(parts))
+			}
+		})
 	}
 }
 
