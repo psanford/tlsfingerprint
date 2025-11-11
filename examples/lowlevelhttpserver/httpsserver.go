@@ -2,7 +2,8 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -35,8 +36,8 @@ func main() {
 	var err error
 
 	if *certFile == "" || *keyFile == "" {
-		log.Printf("Generating ephemeral ed25519 certificate")
-		cert, err = generateED25519Certificate()
+		log.Printf("Generating ephemeral ECDSA certificate")
+		cert, err = generateECDSACertificate()
 		if err != nil {
 			log.Fatalf("Failed to generate certificate: %v", err)
 		}
@@ -141,8 +142,8 @@ func (l *singleConnListener) Addr() net.Addr {
 	return l.conn.LocalAddr()
 }
 
-func generateED25519Certificate() (tls.Certificate, error) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+func generateECDSACertificate() (tls.Certificate, error) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return tls.Certificate{}, err
 	}
@@ -164,7 +165,7 @@ func generateED25519Certificate() (tls.Certificate, error) {
 		BasicConstraintsValid: true,
 	}
 
-	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, pub, priv)
+	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
 	if err != nil {
 		return tls.Certificate{}, err
 	}
