@@ -1,15 +1,15 @@
 # tlsfingerprint
 
 Package tlsfingerprint provides TLS client fingerprinting capabilities for Go.
-It can parse TLS ClientHello messages and generate JA3 fingerprints for identifying
-and categorizing TLS clients.
+It can parse TLS ClientHello messages and generate both JA3 and JA4 fingerprints
+for identifying and categorizing TLS clients.
 
 ## Overview
 
 This library allows you to fingerprint incoming TLS connections directly on a socket
 before completing the TLS handshake. It extracts cipher suites, extensions, supported
-groups, and other handshake parameters from TLS ClientHello messages, and can compute
-both JA3 strings and their MD5 hashes for fingerprinting purposes.
+groups, ALPN protocols, signature algorithms, and other handshake parameters from TLS
+ClientHello messages. It supports both JA3 and JA4.
 
 The package provides three levels of integration:
 
@@ -43,6 +43,7 @@ func main() {
 		}
 
 		log.Printf("JA3: %s (%s)", fp.JA3Hash(), fp.JA3String())
+		log.Printf("JA4: %s", fp.JA4String())
 		json.NewEncoder(w).Encode(fp)
 	})
 
@@ -85,6 +86,7 @@ func handleConnection(conn net.Conn) {
 	}
 
 	log.Printf("Client JA3: %s", fp.JA3Hash())
+	log.Printf("Client JA4: %s", fp.JA4String())
 
 	tlsConfig := &tls.Config{
 		Certificates: loadCertificates(),
@@ -122,6 +124,7 @@ func main() {
 		if fpConn, ok := conn.(fingerprintlistener.Conn); ok {
 			fp := fpConn.Fingerprint()
 			log.Printf("JA3: %s", fp.JA3Hash())
+			log.Printf("JA4: %s", fp.JA4String())
 		}
 	}
 }

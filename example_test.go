@@ -49,6 +49,7 @@ func handleConnection(conn net.Conn, cert tls.Certificate) {
 
 	fmt.Printf("JA3 Hash: %s\n", fp.JA3Hash())
 	fmt.Printf("JA3 String: %s\n", fp.JA3String())
+	fmt.Printf("JA4: %s\n", fp.JA4String())
 	fmt.Printf("TLS Version: 0x%04x\n", fp.Version)
 	fmt.Printf("Cipher Suites: %d\n", len(fp.CipherSuites))
 	fmt.Printf("Extensions: %d\n", len(fp.Extensions))

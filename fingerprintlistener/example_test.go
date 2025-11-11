@@ -41,6 +41,7 @@ func Example() {
 			fp := fpConn.Fingerprint()
 			fmt.Printf("JA3 Hash: %s\n", fp.JA3Hash())
 			fmt.Printf("JA3 String: %s\n", fp.JA3String())
+			fmt.Printf("JA4: %s\n", fp.JA4String())
 		}
 
 		go handleConnection(conn, cert)
