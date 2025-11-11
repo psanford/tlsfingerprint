@@ -223,11 +223,11 @@ func isGREASE16(value uint16) bool {
 // JA3String generates the JA3 fingerprint string for this TLS fingerprint.
 // The JA3 string is a comma-separated list of TLS parameters in the format:
 // SSLVersion,Ciphers,Extensions,EllipticCurves,EllipticCurvePointFormats.
-// GREASE values and padding extensions are filtered out per the JA3 specification.
+// GREASE values are filtered out per the JA3 specification.
 func (f *Fingerprint) JA3String() string {
 	var parts []string
 
-	parts = append(parts, strconv.Itoa(int(f.Version)))
+	parts = append(parts, strconv.Itoa(int(f.RawVersion)))
 
 	var ciphers []string
 	for _, cs := range f.CipherSuites {
@@ -239,7 +239,7 @@ func (f *Fingerprint) JA3String() string {
 
 	var extensions []string
 	for _, ext := range f.Extensions {
-		if !isGREASE16(ext) && ext != 0x0015 {
+		if !isGREASE16(ext) {
 			extensions = append(extensions, strconv.Itoa(int(ext)))
 		}
 	}

@@ -19,7 +19,7 @@ import (
 var (
 	outFile  = flag.String("out", "", "Output Go source file (default: stdout)")
 	checkAPI = flag.Bool("check", false, "Check against external API (tools.scrapfly.io)")
-	client   = flag.String("client", "go", "Client to capture (go, self, external)")
+	client   = flag.String("client", "go", "Client to capture (go, external)")
 	pkgName  = flag.String("pkg", "tlsfingerprint", "Package name for generated Go code")
 	varName  = flag.String("var", "", "Variable name (default: clientTestData)")
 	port     = flag.String("port", "8443", "Port to listen on for external client mode")
@@ -36,8 +36,6 @@ func main() {
 	switch *client {
 	case "go":
 		captureGoClient()
-	case "self":
-		captureSelfViaAPI()
 	case "external":
 		captureExternal()
 	default:
@@ -102,34 +100,6 @@ func captureGoClient() {
 	}
 
 	saveAndAnalyze("go_http_client", capturedClientHello)
-}
-
-func captureSelfViaAPI() {
-	if !*checkAPI {
-		fmt.Fprintf(os.Stderr, "The 'self' client requires -check flag to capture via external API\n")
-		os.Exit(1)
-	}
-
-	resp, err := http.Get("https://tools.scrapfly.io/api/tls")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to fetch from API: %v\n", err)
-		os.Exit(1)
-	}
-	defer resp.Body.Close()
-
-	var result struct {
-		JA3       string `json:"ja3"`
-		JA3Digest string `json:"ja3_digest"`
-	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to parse API response: %v\n", err)
-		os.Exit(1)
-	}
-
-	fmt.Printf("This client's JA3 from external API:\n")
-	fmt.Printf("  String: %s\n", result.JA3)
-	fmt.Printf("  Hash:   %s\n", result.JA3Digest)
 }
 
 func captureExternal() {

@@ -134,6 +134,10 @@ See the [examples](examples/) directory for complete working examples:
 - [examples/webserver](examples/webserver) - HTTP server with context-based fingerprinting
 - [examples/lowlevelhttpserver](examples/lowlevelhttpserver) - Low-level connection-based fingerprinting
 
+## See Also
+
+- [https://tls.peet.ws/](https://tls.peet.ws/) / [pagpeter/TrackMe](https://github.com/pagpeter/TrackMe) - Another go implementation. I would not have written this library if I had found this package before hand.
+
 ## License
 
 See [LICENSE](LICENSE) file.
