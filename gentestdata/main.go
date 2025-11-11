@@ -82,6 +82,7 @@ func captureGoClient() {
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true,
+				ServerName:         "example.com",
 			},
 		},
 		Timeout: 5 * time.Second,
@@ -187,13 +188,9 @@ func saveAndAnalyze(name string, data []byte) {
 		fmt.Fprintf(os.Stderr, "Generated %s\n", *outFile)
 	}
 
-	fmt.Fprintf(os.Stderr, "Captured %d bytes\n", len(data))
-	fmt.Fprintf(os.Stderr, "JA3 Hash:   %s\n", fp.JA3Hash())
-	fmt.Fprintf(os.Stderr, "JA3 String: %s\n", fp.JA3String())
-
 	if *checkAPI {
 		fmt.Fprintf(os.Stderr, "\nChecking against external API...\n")
-		resp, err := http.Get("https://tools.scrapfly.io/api/tls")
+		resp, err := http.Get("https://tls.peet.ws/api/all")
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: Failed to check API: %v\n", err)
 			return
@@ -201,8 +198,11 @@ func saveAndAnalyze(name string, data []byte) {
 		defer resp.Body.Close()
 
 		var result struct {
-			JA3       string `json:"ja3"`
-			JA3Digest string `json:"ja3_digest"`
+			TLS struct {
+				JA3       string `json:"ja3"`
+				JA3Digest string `json:"ja3_hash"`
+				JA4       string `json:"ja4"`
+			} `json:"tls"`
 		}
 
 		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
@@ -211,23 +211,24 @@ func saveAndAnalyze(name string, data []byte) {
 		}
 
 		fmt.Fprintf(os.Stderr, "External API result:\n")
-		fmt.Fprintf(os.Stderr, "  String: %s\n", result.JA3)
-		fmt.Fprintf(os.Stderr, "  Hash:   %s\n", result.JA3Digest)
+		fmt.Fprintf(os.Stderr, "  String: %s\n", result.TLS.JA3)
+		fmt.Fprintf(os.Stderr, "  Hash:   %s\n", result.TLS.JA3Digest)
 
-		if fp.JA3Hash() == result.JA3Digest {
+		if fp.JA3Hash() == result.TLS.JA3Digest {
 			fmt.Fprintf(os.Stderr, "✓ Hashes match!\n")
 		} else {
 			fmt.Fprintf(os.Stderr, "✗ Hash mismatch\n")
 			fmt.Fprintf(os.Stderr, "  Our hash:    %s\n", fp.JA3Hash())
-			fmt.Fprintf(os.Stderr, "  API hash:    %s\n", result.JA3Digest)
+			fmt.Fprintf(os.Stderr, "  API hash:    %s\n", result.TLS.JA3Digest)
 		}
 
-		if fp.JA3String() == result.JA3 {
+		if fp.JA3String() == result.TLS.JA3 {
 			fmt.Fprintf(os.Stderr, "✓ Strings match!\n")
 		} else {
 			fmt.Fprintf(os.Stderr, "✗ String mismatch\n")
 			fmt.Fprintf(os.Stderr, "  Our string:  %s\n", fp.JA3String())
-			fmt.Fprintf(os.Stderr, "  API string:  %s\n", result.JA3)
+			fmt.Fprintf(os.Stderr, "  API string:  %s\n", result.TLS.JA3)
+		}
 		}
 	}
 }
