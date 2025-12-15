@@ -1,7 +1,11 @@
 package fingerprintlistener
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"net"
+	"time"
 
 	"github.com/psanford/tlsfingerprint"
 )
@@ -19,20 +23,54 @@ type listener struct {
 }
 
 func (l *listener) Accept() (net.Conn, error) {
-	conn, err := l.innerListener.Accept()
+	for {
+		conn, err := l.innerListener.Accept()
+		if err != nil {
+			return nil, err
+		}
+
+		fp, wrappedConn, err := tlsfingerprint.FingerprintConn(conn)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				// Not a TLS ClientHello, send a response back to client
+				// to upgrade their connection
+				err = writeUseHTTPSResponse(conn)
+				if err != nil {
+					return nil, fmt.Errorf("failed to write http response: %w", err)
+				}
+				_ = conn.Close() //nolint:errcheck
+
+				continue
+			}
+			return nil, err
+		}
+
+		return &fpConn{
+			Conn:        wrappedConn,
+			fingerprint: fp,
+		}, nil
+	}
+}
+
+func writeUseHTTPSResponse(conn net.Conn) error {
+	body := fmt.Sprintf("This endpoint requires HTTPS. Please use https://%s/ instead.\n", conn.LocalAddr().String())
+
+	resp := fmt.Sprintf(
+		"HTTP/1.1 400 Bad Request\r\n"+
+			"Content-Type: text/plain; charset=utf-8\r\n"+
+			"Connection: close\r\n"+
+			"Content-Length: %d\r\n"+
+			"\r\n%s",
+		len(body), body,
+	)
+
+	err := conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	fp, wrappedConn, err := tlsfingerprint.FingerprintConn(conn)
-	if err != nil {
-		return nil, err
-	}
-
-	return &fpConn{
-		Conn:        wrappedConn,
-		fingerprint: fp,
-	}, nil
+	_, err = io.WriteString(conn, resp)
+	return err
 }
 
 func (l *listener) Close() error {
