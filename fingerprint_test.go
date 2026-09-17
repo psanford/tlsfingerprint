@@ -210,3 +210,66 @@ func TestFingerprintIntegration(t *testing.T) {
 		t.Errorf("JA3 string should have 5 comma-separated parts, got %d", len(parts))
 	}
 }
+
+// helloRecord wraps a ClientHello body in the handshake and record headers.
+func helloRecord(hello []byte) []byte {
+	rec := []byte{
+		0x16, 0x03, 0x01,
+		byte((len(hello) + 4) >> 8), byte(len(hello) + 4),
+		0x01,
+		byte(len(hello) >> 16), byte(len(hello) >> 8), byte(len(hello)),
+	}
+	return append(rec, hello...)
+}
+
+// helloHead is the fixed part of a ClientHello body: version, random and an
+// empty session ID.
+func helloHead() []byte {
+	head := []byte{0x03, 0x03}
+	head = append(head, make([]byte, 32)...)
+	return append(head, 0x00)
+}
+
+// helloWithExtension builds a ClientHello carrying a single extension.
+func helloWithExtension(extType uint16, body []byte) []byte {
+	hello := helloHead()
+	hello = append(hello, 0x00, 0x02, 0x13, 0x01) // cipher suites
+	hello = append(hello, 0x01, 0x00)             // compression methods
+	ext := []byte{byte(extType >> 8), byte(extType), byte(len(body) >> 8), byte(len(body))}
+	ext = append(ext, body...)
+	hello = append(hello, byte(len(ext)>>8), byte(len(ext)))
+	return helloRecord(append(hello, ext...))
+}
+
+// helloTruncatedAfterCipherSuites builds a ClientHello that ends immediately
+// after the cipher suites list.
+func helloTruncatedAfterCipherSuites(suites []byte) []byte {
+	hello := helloHead()
+	hello = append(hello, byte(len(suites)>>8), byte(len(suites)))
+	return helloRecord(append(hello, suites...))
+}
+
+// TestParseClientHelloOddListLength covers lists whose declared length is not a
+// multiple of the element size. The pair loops used to read one byte past the
+// bounds check and panic, which is reachable pre-handshake from any peer.
+func TestParseClientHelloOddListLength(t *testing.T) {
+	tests := []struct {
+		name string
+		data []byte
+	}{
+		{"cipher suites", helloTruncatedAfterCipherSuites([]byte{0x13})},
+		{"supported_versions", helloWithExtension(0x002b, []byte{0x01, 0x30})},
+		{"supported_groups", helloWithExtension(0x000a, []byte{0x00, 0x03, 0x00, 0x1d, 0x00})},
+		{"signature_algorithms", helloWithExtension(0x000d, []byte{0x00, 0x03, 0x04, 0x03, 0x08})},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// A panic here fails the test; a parse error is acceptable.
+			fp, err := ParseClientHello(tc.data)
+			if err == nil && fp == nil {
+				t.Error("ParseClientHello returned no fingerprint and no error")
+			}
+		})
+	}
+}
