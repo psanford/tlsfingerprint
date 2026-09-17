@@ -114,7 +114,7 @@ func parseClientHelloBody(data []byte, fp *Fingerprint) error {
 		return fmt.Errorf("ClientHello cipher suites truncated")
 	}
 
-	for i := 0; i < cipherSuitesLen; i += 2 {
+	for i := 0; i+1 < cipherSuitesLen; i += 2 {
 		cs := uint16(data[offset+i])<<8 | uint16(data[offset+i+1])
 		fp.CipherSuites = append(fp.CipherSuites, cs)
 	}
@@ -194,7 +194,7 @@ func parseSupportedVersions(data []byte, fp *Fingerprint) {
 		return
 	}
 
-	for i := 1; i < 1+listLen; i += 2 {
+	for i := 1; i+1 < 1+listLen; i += 2 {
 		version := uint16(data[i])<<8 | uint16(data[i+1])
 		if !isGREASE16(version) && version > fp.Version {
 			fp.Version = version
@@ -211,7 +211,7 @@ func parseSupportedGroups(data []byte, fp *Fingerprint) {
 		return
 	}
 
-	for i := 2; i < 2+listLen; i += 2 {
+	for i := 2; i+1 < 2+listLen; i += 2 {
 		group := uint16(data[i])<<8 | uint16(data[i+1])
 		fp.SupportedGroups = append(fp.SupportedGroups, group)
 	}
@@ -240,7 +240,7 @@ func parseSignatureAlgorithms(data []byte, fp *Fingerprint) {
 		return
 	}
 
-	for i := 2; i < 2+listLen; i += 2 {
+	for i := 2; i+1 < 2+listLen; i += 2 {
 		sigAlg := uint16(data[i])<<8 | uint16(data[i+1])
 		fp.SignatureAlgorithms = append(fp.SignatureAlgorithms, sigAlg)
 	}
